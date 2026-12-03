@@ -28,6 +28,7 @@
         - is_visible
         - is_accessible
         - column_searchable_list
+        - search_auto_submit
         - search_placeholder
         - column_sortable_list
         - column_default_sort
@@ -36,6 +37,13 @@
         - column_export_exclude_list
         - export_types
         - export_max_rows
+        - can_import
+        - check_can_import
+        - column_import_list
+        - column_import_exclude_list
+        - max_import_file_size
+        - import_max_rows
+        - max_reported_missed_rows
         - form
         - form_args
         - form_columns
@@ -50,13 +58,21 @@
         - form_create_rules
         - form_edit_rules
         - column_type_formatters
+        - column_type_formatters_detail
+        - non_link_related_fields
         - list_query
         - count_query
         - search_query
         - sort_query
+        - details_query
         - on_model_change
         - after_model_change
+        - on_import_row
         - on_model_delete
         - after_model_delete
         - save_as
         - save_as_continue
+        - check_can_create
+        - check_can_edit
+        - check_can_view_details
+        - check_can_delete

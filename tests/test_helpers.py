@@ -1,16 +1,36 @@
-from datetime import timedelta
-from typing import Any
+import enum
+import uuid
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Annotated, Any
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
-from sqlalchemy import Column, ForeignKey, Integer, String
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Time,
+)
 from sqlalchemy.orm import declarative_base
+from sqlalchemy.sql.type_api import TypeDecorator
 
 from sqladmin.helpers import (
+    build_import_form_row,
+    coerce_column_value,
+    get_column_python_type,
     get_object_identifier,
     is_falsy_value,
+    merge_import_row_data,
     object_identifier_values,
+    parse_csv,
     parse_interval,
     secure_filename,
+    serialize_import_value_for_form,
     slugify_action_name,
 )
 
@@ -71,6 +91,185 @@ class Profile(Base):
     id = Column(Integer, primary_key=True)
 
 
+class Flagged(Base):
+    __tablename__ = "flagged"
+    id = Column(Integer, primary_key=True)
+    active = Column(Boolean, nullable=False)
+
+
+class AnimalEnum(str, enum.Enum):
+    DOG = "dog"
+    CAT = "cat"
+
+
+class Animal(Base):
+    __tablename__ = "animal"
+    id = Column(Enum(AnimalEnum), primary_key=True)
+
+
+def test_coerce_column_value() -> None:
+    assert coerce_column_value(Profile.id, "3217") == 3217
+    assert coerce_column_value(Family.id, "test") == "test"
+    assert coerce_column_value(Profile.id, 3217) == 3217
+
+    with pytest.raises(ValueError):
+        coerce_column_value(Profile.id, "not-an-integer")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("True", True),
+        ("true", True),
+        ("FALSE", False),
+        ("false", False),
+        ("0", False),
+        ("1", True),
+        ("yes", True),
+        ("no", False),
+        ("", False),
+    ],
+)
+def test_coerce_column_value_bool(raw: str, expected: bool) -> None:
+    assert coerce_column_value(Flagged.active, raw) is expected
+
+
+def test_coerce_column_value_bool_invalid() -> None:
+    with pytest.raises(ValueError, match="Invalid boolean value"):
+        coerce_column_value(Flagged.active, "maybe")
+
+
+def test_serialize_import_value_for_form() -> None:
+    assert serialize_import_value_for_form(False) == "false"
+    assert serialize_import_value_for_form(True) == "true"
+    assert serialize_import_value_for_form(None) == ""
+    assert serialize_import_value_for_form(date(2024, 1, 15)) == "2024-01-15"
+
+
+def test_merge_import_row_data_coerces_bool_and_foreign_key() -> None:
+    class ImportWidget(Base):
+        __tablename__ = "import_widget"
+        id = Column(Integer, primary_key=True)
+        profile_id = Column(Integer, ForeignKey("profile.id"))
+        active = Column(Boolean, nullable=False)
+
+    merged, errors = merge_import_row_data(
+        ImportWidget,
+        ["profile_id", "active"],
+        {"profile_id": "5", "active": "False"},
+        {"active": True},
+    )
+
+    assert errors == {}
+    assert merged["profile_id"] == 5
+    assert isinstance(merged["profile_id"], int)
+    assert merged["active"] is False
+
+
+def test_build_import_form_row_uses_coerced_values() -> None:
+    from starlette.datastructures import MultiDict
+
+    row = MultiDict([("active", "False"), ("profile_id", "5")])
+    merged = {"active": False, "profile_id": 5}
+    form_row = build_import_form_row(row, merged, ["active", "profile_id"])
+
+    assert form_row["active"] == "false"
+    assert form_row["profile_id"] == "5"
+
+
+def test_build_import_form_row_repeats_multi_select_values() -> None:
+    """A multi-select reads one form value per selection.
+
+    ``str()``-ing the list instead would hand the next validation pass the
+    literal ``"['1', '2']"``, which matches no choice.
+    """
+
+    from starlette.datastructures import MultiDict
+
+    form_row = build_import_form_row(MultiDict(), {"tags": ["1", "2"]}, ["tags"])
+
+    assert form_row.getlist("tags") == ["1", "2"]
+
+
+def test_build_import_form_row_omits_empty_multi_select() -> None:
+    """An empty selection must leave the column out of the form data entirely.
+
+    WTForms only calls ``process_formdata`` for a key that is present, so an
+    absent column leaves the field at its default. Emitting ``""`` instead
+    would be read as an unknown selection and rejected with "Not a valid
+    choice", which is how an empty relationship cell in a CSV used to fail.
+    """
+
+    from starlette.datastructures import MultiDict
+
+    form_row = build_import_form_row(MultiDict(), {"tags": []}, ["tags"])
+
+    assert "tags" not in form_row
+    assert form_row.getlist("tags") == []
+
+
+def test_merge_import_row_data_invalid_foreign_key_type() -> None:
+    class InvalidFkWidget(Base):
+        __tablename__ = "import_widget_invalid_fk"
+        id = Column(Integer, primary_key=True)
+        profile_id = Column(Integer, ForeignKey("profile.id"))
+
+    merged, errors = merge_import_row_data(
+        InvalidFkWidget,
+        ["profile_id"],
+        {"profile_id": "not-an-integer"},
+        {},
+    )
+
+    assert merged == {}
+    assert "profile_id" in errors
+    assert "Invalid value" in errors["profile_id"][0]
+
+
+def test_parse_csv_reads_rows_and_filters_columns() -> None:
+    rows = parse_csv(
+        b"name,status,extra\r\nAlice,ACTIVE,ignored\r\n",
+        ["name", "status"],
+    )
+    assert len(rows) == 1
+    assert rows[0].get("name") == "Alice"
+    assert rows[0].get("status") == "ACTIVE"
+    assert rows[0].get("extra") is None
+
+
+def test_parse_csv_strips_utf8_bom() -> None:
+    rows = parse_csv(
+        b"\xef\xbb\xbfname\r\nBob\r\n",
+        ["name"],
+    )
+    assert len(rows) == 1
+    assert rows[0].get("name") == "Bob"
+
+
+def test_parse_csv_missing_header_row() -> None:
+    with pytest.raises(ValueError, match="missing a header row"):
+        parse_csv(b"", ["name"])
+
+
+def test_parse_csv_missing_required_columns() -> None:
+    with pytest.raises(ValueError, match="missing required column"):
+        parse_csv(b"name\r\nAlice\r\n", ["name", "status"])
+
+
+def test_parse_csv_invalid_encoding() -> None:
+    with pytest.raises(ValueError, match="UTF-8"):
+        parse_csv(b"\xff\xfe\xfd", ["name"])
+
+
+class Anniversary(Base):
+    # Synthetic example of a composite PK with unusual key types
+    __tablename__ = "anniversary"
+    person_id = Column(Integer, ForeignKey("person.id"), primary_key=True)
+    anniversary_date = Column(Date, primary_key=True)
+    anniversary_time = Column(Time, primary_key=True)
+    anniversary_timestamp = Column(DateTime, primary_key=True)
+
+
 def test_single_pk_identifier():
     assert get_object_identifier(Family(id="test")) == "test"
     assert get_object_identifier(Family(id="C:\\Files\\")) == "C:\\Files\\"
@@ -78,6 +277,16 @@ def test_single_pk_identifier():
 
     assert get_object_identifier(Profile(id=0)) == 0
     assert get_object_identifier(Profile(id=3217)) == 3217
+
+
+def test_single_pk_identifier_with_enum():
+    identifier = get_object_identifier(Animal(id=AnimalEnum.DOG))
+    assert identifier == "dog"
+    # `AnimalEnum` subclasses `str`, so an unwrapped enum member already
+    # equals and isinstance-checks as "dog" even without the fix in
+    # `get_object_identifier` -- assert the exact type to actually catch
+    # a regression back to returning the raw enum member.
+    assert type(identifier) is str
 
 
 def test_single_pk_id_values():
@@ -97,6 +306,19 @@ def test_multi_pk_identifier():
     assert get_object_identifier(person(r"1;2\;3", 201, "S")) == r"1\;2\\\;3;201;S"
     assert get_object_identifier(person("Doe", 3, "\\")) == "Doe;3;\\\\"
     assert get_object_identifier(person("", 1, "")) == ";1;"
+    assert (
+        get_object_identifier(
+            Anniversary(
+                person_id=1,
+                anniversary_date=date(2025, 10, 29),
+                anniversary_time=time(12, 30),
+                anniversary_timestamp=datetime(
+                    2025, 10, 29, 12, 30, tzinfo=timezone.utc
+                ),
+            )
+        )
+        == "1;2025-10-29;12:30:00;2025-10-29 12:30:00+00:00"
+    )
 
 
 def test_multi_pk_id_values():
@@ -108,6 +330,14 @@ def test_multi_pk_id_values():
     assert id_values(r"1\;2\\\;3;201;S") == (r"1;2\;3", 201, "S")
     assert id_values("Doe;3;\\\\") == ("Doe", 3, "\\")
     assert id_values(";1;") == ("", 1, "")
+    assert object_identifier_values(
+        "1;2025-10-29;12:30:00;2025-10-29 12:30:00+00:00", Anniversary
+    ) == (
+        1,
+        date(2025, 10, 29),
+        time(12, 30),
+        datetime(2025, 10, 29, 12, 30, tzinfo=timezone.utc),
+    )
 
 
 def test_catch_malformed_id():
@@ -117,3 +347,93 @@ def test_catch_malformed_id():
 
     test_case("Missing;1")
     test_case("Johnson;7;A;Extra")
+
+
+#########################################################################
+##################### get_column_python_type() tests ####################
+#########################################################################
+class IntBackedType(TypeDecorator):
+    """TypeDecorator where python_type raises but impl (Integer) returns int."""
+
+    impl = Integer
+    cache_ok = True
+
+    @property
+    def python_type(self):
+        raise NotImplementedError
+
+
+class IntBackedPKModel(Base):
+    __tablename__ = "int_backed_pk_model"
+    id = Column(IntBackedType, primary_key=True)
+
+
+def test_get_column_python_type_with_uuid_pk():
+    """Regression #981: must not raise TypeError when python_type
+    returns a type annotation instead of a plain class."""
+    pk = IntBackedPKModel.__table__.c["id"]
+    result = get_column_python_type(pk)
+    assert result is int
+
+
+def test_get_column_python_type_annotated_type_no_typeerror():
+    """When python_type returns Annotated[uuid.UUID, ...], issubclass
+    must not be called on it — no TypeError should be raised."""
+    mock_col = MagicMock()
+    mock_col.type.python_type = Annotated[uuid.UUID, "meta"]
+    # Before the fix: TypeError: issubclass() arg 1 must be a class
+    result = get_column_python_type(mock_col)
+    assert callable(result)
+
+
+def test_get_column_python_type_annotated_returns_origin():
+    """When python_type is Annotated[uuid.UUID, ...], the returned
+    type should resolve to the origin class (uuid.UUID)."""
+    mock_col = MagicMock()
+    mock_col.type.python_type = Annotated[uuid.UUID, "meta"]
+    result = get_column_python_type(mock_col)
+    assert result is uuid.UUID
+
+
+def test_get_column_python_type_not_implemented_no_impl():
+    """Falls back to str when python_type raises NotImplementedError
+    and there is no impl."""
+    mock_col = MagicMock(spec=["type"])
+    t = MagicMock(spec=["python_type"])
+    type(t).python_type = PropertyMock(side_effect=NotImplementedError)
+    mock_col.type = t
+    assert get_column_python_type(mock_col) is str
+
+
+def test_get_column_python_type_impl_fallback():
+    """Falls back to impl.python_type when python_type raises NotImplementedError."""
+    mock_col = MagicMock()
+    type(mock_col.type).python_type = PropertyMock(side_effect=NotImplementedError)
+    mock_col.type.impl.python_type = str
+    result = get_column_python_type(mock_col)
+    assert result is str
+
+
+def test_get_column_python_type_impl_also_raises():
+    """Falls back to str when both python_type and impl.python_type raise."""
+    mock_col = MagicMock()
+    type(mock_col.type).python_type = PropertyMock(side_effect=NotImplementedError)
+    type(mock_col.type.impl).python_type = PropertyMock(side_effect=NotImplementedError)
+    result = get_column_python_type(mock_col)
+    assert result is str
+
+
+def test_get_column_python_type_impl_annotated():
+    """impl.python_type returning Annotated type should also be unwrapped."""
+    mock_col = MagicMock()
+    type(mock_col.type).python_type = PropertyMock(side_effect=NotImplementedError)
+    mock_col.type.impl.python_type = Annotated[uuid.UUID, "meta"]
+    result = get_column_python_type(mock_col)
+    assert result is uuid.UUID
+
+
+def test_get_column_python_type_plain_type_unchanged():
+    """Plain types like int should pass through without modification."""
+    mock_col = MagicMock()
+    mock_col.type.python_type = int
+    assert get_column_python_type(mock_col) is int
