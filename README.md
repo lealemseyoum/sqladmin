@@ -1,18 +1,18 @@
 <p align="center">
-<a href="https://github.com/aminalaee/sqladmin">
-    <img width="400px" src="https://raw.githubusercontent.com/aminalaee/sqladmin/main/docs/assets/images/banner.png" alt"SQLAdmin">
+<a href="https://github.com/smithyhq/sqladmin">
+    <img width="400px" src="https://raw.githubusercontent.com/smithyhq/sqladmin/main/docs/assets/images/banner.png" alt"SQLAdmin">
 </a>
 </p>
 
 <p align="center">
-<a href="https://github.com/aminalaee/sqladmin/actions">
-    <img src="https://github.com/aminalaee/sqladmin/workflows/Test%20Suite/badge.svg" alt="Build Status">
+<a href="https://github.com/smithyhq/sqladmin/actions">
+    <img src="https://github.com/smithyhq/sqladmin/workflows/Test%20Suite/badge.svg" alt="Build Status">
 </a>
-<a href="https://github.com/aminalaee/sqladmin/actions">
-    <img src="https://github.com/aminalaee/sqladmin/workflows/Publish/badge.svg" alt="Publish Status">
+<a href="https://github.com/smithyhq/sqladmin/actions">
+    <img src="https://github.com/smithyhq/sqladmin/workflows/Publish/badge.svg" alt="Publish Status">
 </a>
-<a href="https://codecov.io/gh/aminalaee/sqladmin">
-    <img src="https://codecov.io/gh/aminalaee/sqladmin/branch/main/graph/badge.svg" alt="Coverage">
+<a href="https://codecov.io/gh/smithyhq/sqladmin">
+    <img src="https://codecov.io/gh/smithyhq/sqladmin/branch/main/graph/badge.svg" alt="Coverage">
 </a>
 <a href="https://pypi.org/project/sqladmin/">
     <img src="https://badge.fury.io/py/sqladmin.svg" alt="Package version">
@@ -25,6 +25,8 @@
 ---
 
 # SQLAlchemy Admin for Starlette/FastAPI
+
+## General info
 
 SQLAdmin is a flexible Admin interface for SQLAlchemy models.
 
@@ -39,11 +41,11 @@ Main features include:
 
 ---
 
-**Documentation**: [https://aminalaee.dev/sqladmin](https://aminalaee.dev/sqladmin)
+**Documentation**: [https://smithyhq.github.io/sqladmin](https://smithyhq.github.io/sqladmin)
 
-**Source Code**: [https://github.com/aminalaee/sqladmin](https://github.com/aminalaee/sqladmin)
+**Source Code**: [https://github.com/smithyhq/sqladmin](https://github.com/smithyhq/sqladmin)
 
-**Online Demo**: [Demo](https://sqladmin-demo.aminalaee.dev/admin/)
+**Live Demo**: [https://sqladmin-demo.vercel.app/admin](https://sqladmin-demo.vercel.app/admin) (Username: `superadmin` Password: `superadmin`)
 
 ---
 
@@ -55,9 +57,17 @@ Install using `pip`:
 $ pip install sqladmin
 ```
 
-This will install the full version of sqladmin with optional dependencies:
+Some features need extra packages, which are grouped into optional extras:
+
+| Extra  | Installs          | Enables                                                                                            |
+| ------ | ----------------- | -------------------------------------------------------------------------------------------------- |
+| `auth` | `itsdangerous`    | Session-backed [authentication](https://smithyhq.github.io/sqladmin/authentication/)               |
+| `i18n` | `babel`           | [Internationalization](https://smithyhq.github.io/sqladmin/internationalization/) and localization |
+| `full` | both of the above | Everything                                                                                         |
 
 ```shell
+$ pip install "sqladmin[auth]"
+$ pip install "sqladmin[i18n]"
 $ pip install "sqladmin[full]"
 ```
 
